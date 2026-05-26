@@ -68,10 +68,15 @@ class Command(BaseCommand):
 
         self.stdout.write("\nRemoving from index and re-queuing ...\n")
         requeued = 0
+        skipped = 0
         errors = 0
         for video in missing:
             youtube_id = video["youtube_id"]
             try:
+                if self._is_ignored(youtube_id):
+                    self.stdout.write(f"  skipped (ignored): {youtube_id}")
+                    skipped += 1
+                    continue
                 self._remove_from_index(youtube_id)
                 self._add_to_download_queue(video)
                 self.stdout.write(f"  re-queued: {youtube_id}")
@@ -83,6 +88,8 @@ class Command(BaseCommand):
                 errors += 1
 
         summary = f"\nDone. Re-queued {requeued} video(s)."
+        if skipped:
+            summary += f" Skipped {skipped} ignored video(s)."
         if errors:
             summary += f" {errors} error(s) — check output above."
             self.stdout.write(self.style.WARNING(summary))
@@ -107,6 +114,15 @@ class Command(BaseCommand):
             ],
         }
         return IndexPaginate("ta_video", data).get_results()
+
+    def _is_ignored(self, youtube_id: str) -> bool:
+        """return True if the video has an ignore entry in ta_download"""
+        response, status_code = ElasticWrap(
+            f"ta_download/_doc/{youtube_id}"
+        ).get(print_error=False)
+        if status_code != 200:
+            return False
+        return response.get("_source", {}).get("status") == "ignore"
 
     def _remove_from_index(self, youtube_id: str) -> None:
         """
